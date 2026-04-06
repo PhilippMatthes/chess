@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Chess</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100dvh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    #turn-indicator {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 20px;
+      margin-bottom: 16px;
+      border-radius: 999px;
+      background: #16213e;
+      color: #e0e0e0;
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0.5px;
+      transition: background 0.3s;
+    }
+
+    #turn-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+
+    #turn-dot.white { background: #fff; box-shadow: 0 0 6px rgba(255,255,255,0.6); }
+    #turn-dot.black { background: #555; box-shadow: 0 0 6px rgba(80,80,80,0.6); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    #turn-indicator.thinking {
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
+    #game-area {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    #eval-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #board-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #eval-bar {
+      width: 24px;
+      height: min(88vw, 88vh, 480px);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: #16213e;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+      position: relative;
+      transition: width 0.3s ease, opacity 0.3s ease;
+    }
+
+    #eval-bar.collapsed {
+      width: 0;
+      opacity: 0;
+      overflow: hidden;
+    }
+
+    #eval-toggle {
+      width: 24px;
+      height: 24px;
+      border: none;
+      border-radius: 6px;
+      background: #16213e;
+      color: rgba(255,255,255,0.5);
+      font-size: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.2s, background 0.2s;
+      margin-top: 6px;
+      flex-shrink: 0;
+    }
+
+    #eval-toggle:hover { color: #fff; background: #1a2a4e; }
+
+    #eval-black {
+      background: #444;
+      flex: 50;
+      transition: flex 0.5s ease;
+    }
+
+    #eval-white {
+      background: #e8e8e8;
+      flex: 50;
+      transition: flex 0.5s ease;
+    }
+
+    #eval-label {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #fff;
+      background: rgba(0,0,0,0.6);
+      padding: 2px 4px;
+      border-radius: 4px;
+      white-space: nowrap;
+      pointer-events: none;
+      line-height: 1;
+    }
+
+    @media (max-width: 520px) {
+      #eval-bar { width: 20px; }
+      #eval-bar.collapsed { width: 0; }
+      #eval-toggle { width: 20px; }
+      #eval-label { font-size: 9px; }
+      #game-area { gap: 8px; }
+    }
+
+    #draw-offer {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      z-index: 15;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    #draw-offer.visible { display: flex; }
+
+    #draw-offer-text {
+      color: #fff;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.5);
+    }
+
+    #draw-offer-buttons {
+      display: flex;
+      gap: 12px;
+    }
+
+    .draw-btn {
+      padding: 8px 24px;
+      border: none;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+
+    .draw-btn:active { transform: scale(0.96); }
+
+    #draw-accept { background: #4caf50; color: #fff; }
+    #draw-accept:hover { background: #43a047; }
+    #draw-decline { background: #e94560; color: #fff; }
+    #draw-decline:hover { background: #c73a52; }
+
+    #board-wrap {
+      position: relative;
+      width: min(88vw, 88vh, 480px);
+      height: min(88vw, 88vh, 480px);
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      width: 100%;
+      height: 100%;
+    }
+
+    .sq {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: default;
+      position: relative;
+      transition: background 0.15s;
+    }
+
+    .sq.light { background: #f0d9b5; }
+    .sq.dark  { background: #b58863; }
+
+    .sq.selected.light { background: #e8d070; }
+    .sq.selected.dark  { background: #c9a832; }
+
+    .sq.legal::after {
+      content: "";
+      position: absolute;
+      width: 28%;
+      height: 28%;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.18);
+      pointer-events: none;
+    }
+
+    .sq.legal.has-piece::after {
+      width: 90%;
+      height: 90%;
+      background: none;
+      border: 3px solid rgba(0, 0, 0, 0.18);
+      border-radius: 50%;
+    }
+
+    .sq.last-move.light { background: #e8e87a; }
+    .sq.last-move.dark  { background: #b5b33a; }
+
+    .sq.check.light { background: #ff6b6b; }
+    .sq.check.dark  { background: #d94444; }
+
+    .piece {
+      pointer-events: none;
+      font-size: min(10vw, 10vh, 52px);
+      line-height: 1;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 1px 2px rgba(0,0,0,0.3));
+      transform: translateY(-10%);
+    }
+
+    .piece.white-piece { color: #fff; filter: drop-shadow(0 1px 3px rgba(0,0,0,0.2)); }
+    .piece.black-piece { color: #333; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.2)); }
+
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      z-index: 10;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    #overlay.visible { display: flex; }
+
+    #overlay-text {
+      color: #fff;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+    }
+
+    .overlay-btn {
+      padding: 10px 28px;
+      border: none;
+      border-radius: 8px;
+      background: #e94560;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+
+    .overlay-btn:hover { background: #c73a52; }
+    .overlay-btn:active { transform: scale(0.96); }
+
+    #color-picker {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.8);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      z-index: 30;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    #color-picker.visible { display: flex; }
+
+    #color-picker-title {
+      color: #fff;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    #color-picker-buttons {
+      display: flex;
+      gap: 20px;
+    }
+
+    .color-btn {
+      width: 90px;
+      height: 90px;
+      border: 3px solid rgba(255,255,255,0.2);
+      border-radius: 16px;
+      background: #16213e;
+      cursor: pointer;
+      font-size: 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: border-color 0.2s, transform 0.15s, background 0.2s;
+    }
+
+    .color-btn-label {
+      font-size: 11px;
+      color: rgba(255,255,255,0.5);
+      letter-spacing: 0.3px;
+    }
+
+    .color-btn:hover {
+      border-color: #e94560;
+      background: #1a2a4e;
+      transform: scale(1.05);
+    }
+
+    .color-btn:active { transform: scale(0.96); }
+
+    .color-btn { color: #e0e0e0; }
+    #pick-black { text-shadow: 0 0 10px rgba(255,255,255,0.3), 0 1px 3px rgba(255,255,255,0.2); }
+
+    #stats {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 20px;
+      margin-top: 16px;
+      border-radius: 999px;
+      background: #16213e;
+      color: #e0e0e0;
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0.5px;
+      font-variant-numeric: tabular-nums;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    #stats.visible { opacity: 1; }
+
+    #promo-picker {
+      position: absolute;
+      display: none;
+      flex-direction: column;
+      z-index: 20;
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+    }
+
+    #promo-picker.visible { display: flex; }
+
+    .promo-option {
+      width: min(11vw, 11vh, 60px);
+      height: min(11vw, 11vh, 60px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: min(8vw, 8vh, 44px);
+      cursor: pointer;
+      background: #f0d9b5;
+      transition: background 0.15s;
+    }
+
+    .promo-option:hover { background: #e8d070; }
+  </style>
+</head>
+<body>
+  <div id="game-area">
+    <div id="eval-col">
+      <div id="eval-bar">
+        <div id="eval-black"></div>
+        <div id="eval-label">0.0</div>
+        <div id="eval-white"></div>
+      </div>
+      <button id="eval-toggle" title="Toggle eval bar">&#9664;</button>
+    </div>
+    <div id="board-col">
+      <div id="turn-indicator">
+        <span id="turn-dot" class="white"></span>
+        <span id="turn-text">White to move</span>
+      </div>
+
+      <div id="board-wrap">
+        <div id="board"></div>
+        <div id="overlay">
+          <div id="overlay-text"></div>
+          <button class="overlay-btn" id="new-game-btn">New Game</button>
+        </div>
+        <div id="draw-offer">
+          <div id="draw-offer-text">AI offers a draw</div>
+          <div id="draw-offer-buttons">
+            <button class="draw-btn" id="draw-accept">Accept</button>
+            <button class="draw-btn" id="draw-decline">Decline</button>
+          </div>
+        </div>
+        <div id="color-picker">
+          <div id="color-picker-title">Game Mode</div>
+          <div id="color-picker-buttons">
+            <button class="color-btn" id="pick-white">&#9812;<span class="color-btn-label">White</span></button>
+            <button class="color-btn" id="pick-black">&#9818;<span class="color-btn-label">Black</span></button>
+            <button class="color-btn" id="pick-aivai">&#9876;<span class="color-btn-label">AI vs AI</span></button>
+          </div>
+        </div>
+        <div id="promo-picker"></div>
+      </div>
+
+      <div id="stats">
+        <span id="stats-text">Positions evaluated: 0</span>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { newGame, wins, positionKey, isInsufficientMaterial } from "./js/game.js";
+    import { moves } from "./js/moves.js";
+    import { White, Black } from "./js/player.js";
+    import {
+      NN, BP, BN, BB, BR, BQ, BK, WP, WN, WB, WR, WQ, WK,
+      isWhite, isBlack, belongsTo,
+    } from "./js/piece.js";
+    import { inCheck } from "./js/attack.js";
+    import { bestMove, evaluate, checkDraw, wantsDraw } from "./js/engine.js";
+
+    const PIECE_CHAR = [
+      "",
+      "\u265F", "\u265E", "\u265D", "\u265C", "\u265B", "\u265A",
+      "\u2659", "\u2658", "\u2657", "\u2656", "\u2655", "\u2654",
+    ];
+
+    // --- State ---
+    let game, turn, selectedSq, moveMap, lastMove;
+    let humanPlayer, aiPlayer, aiThinking;
+    let mode; // "human-vs-ai" or "ai-vs-ai"
+    let aiVsAiTimer = null;
+    let currentEval = 0;
+    let evalBarVisible = true;
+    let positionCounts = new Map();
+    let drawOfferCooldown = 0;
+    let aiVsAiDrawStreak = 0; // consecutive AI moves wanting draw
+
+    function updateEvalBar(score) {
+      currentEval = score;
+      const clamped = Math.max(-2000, Math.min(2000, score));
+      // 50% = equal, 95% = white dominating, 5% = black dominating
+      const whitePct = Math.max(5, Math.min(95, 50 + (clamped / 2000) * 50));
+      document.getElementById("eval-white").style.flex = whitePct;
+      document.getElementById("eval-black").style.flex = 100 - whitePct;
+      // Label
+      const label = document.getElementById("eval-label");
+      const absScore = Math.abs(score);
+      if (absScore >= 10000) {
+        // Mate score: distance encoded as 20000 - depth-penalty
+        const mateDist = Math.ceil((20000 - absScore) / 2);
+        label.textContent = (score > 0 ? "+" : "-") + "M" + Math.max(1, mateDist);
+      } else {
+        const pawns = (score / 100).toFixed(1);
+        label.textContent = (score > 0 ? "+" : "") + pawns;
+      }
+    }
+
+    // --- Eval bar toggle ---
+    document.getElementById("eval-toggle").addEventListener("click", () => {
+      evalBarVisible = !evalBarVisible;
+      const bar = document.getElementById("eval-bar");
+      const btn = document.getElementById("eval-toggle");
+      bar.classList.toggle("collapsed", !evalBarVisible);
+      btn.innerHTML = evalBarVisible ? "&#9664;" : "&#9654;";
+    });
+
+    // --- Draw offer ---
+    function showDrawOffer() {
+      document.getElementById("draw-offer").classList.add("visible");
+    }
+
+    function hideDrawOffer() {
+      document.getElementById("draw-offer").classList.remove("visible");
+    }
+
+    document.getElementById("draw-accept").addEventListener("click", () => {
+      hideDrawOffer();
+      showOverlay("Draw by agreement!");
+    });
+
+    document.getElementById("draw-decline").addEventListener("click", () => {
+      hideDrawOffer();
+      drawOfferCooldown = 10;
+    });
+
+    // --- Position tracking ---
+    function recordPosition() {
+      const key = positionKey(game);
+      positionCounts.set(key, (positionCounts.get(key) || 0) + 1);
+      return key;
+    }
+
+    function checkDrawAfterMove() {
+      const key = positionKey(game);
+      const reason = checkDraw(game, positionCounts, key);
+      if (reason) {
+        showOverlay("Draw \u2014 " + reason + "!");
+        return true;
+      }
+      return false;
+    }
+
+    function showColorPicker() {
+      document.getElementById("color-picker").classList.add("visible");
+    }
+
+    function hideColorPicker() {
+      document.getElementById("color-picker").classList.remove("visible");
+    }
+
+    function init() {
+      if (aiVsAiTimer !== null) { clearTimeout(aiVsAiTimer); aiVsAiTimer = null; }
+      game = newGame();
+      turn = White;
+      selectedSq = null;
+      moveMap = null;
+      lastMove = null;
+      humanPlayer = null;
+      aiPlayer = null;
+      aiThinking = false;
+      mode = null;
+      drawOfferCooldown = 0;
+      aiVsAiDrawStreak = 0;
+      positionCounts = new Map();
+      recordPosition();
+      hideOverlay();
+      hidePromoPicker();
+      hideDrawOffer();
+      hideStats();
+      updateEvalBar(0);
+      render();
+      showColorPicker();
+    }
+
+    function startGame(chosenColor) {
+      mode = "human-vs-ai";
+      humanPlayer = chosenColor;
+      aiPlayer = !chosenColor;
+      hideColorPicker();
+      computeMoveMap();
+      render();
+      if (turn === aiPlayer) {
+        triggerAiMove();
+      }
+    }
+
+    function startAiVsAi() {
+      mode = "ai-vs-ai";
+      humanPlayer = null;
+      aiPlayer = null;
+      hideColorPicker();
+      computeMoveMap();
+      render();
+      triggerAiVsAiMove();
+    }
+
+    document.getElementById("pick-white").addEventListener("click", () => startGame(White));
+    document.getElementById("pick-black").addEventListener("click", () => startGame(Black));
+    document.getElementById("pick-aivai").addEventListener("click", () => startAiVsAi());
+
+    // Build moveMap: Map<srcSq, Map<dstSq, Game[]>>
+    function computeMoveMap() {
+      moveMap = new Map();
+      const allMoves = moves(game, turn);
+      for (const m of allMoves) {
+        let src = -1, dst = -1;
+        for (let sq = 0; sq < 64; sq++) {
+          if (belongsTo(game.pos[sq], turn) && m.pos[sq] === NN) {
+            if (src === -1 || game.pos[sq] === WK || game.pos[sq] === BK) {
+              src = sq;
+            }
+          }
+          if (belongsTo(m.pos[sq], turn) && !belongsTo(game.pos[sq], turn)) {
+            if (dst === -1 || m.pos[sq] === WK || m.pos[sq] === BK) {
+              dst = sq;
+            }
+          }
+        }
+        if (src === -1 || dst === -1) continue;
+
+        if (!moveMap.has(src)) moveMap.set(src, new Map());
+        const dstMap = moveMap.get(src);
+        if (!dstMap.has(dst)) dstMap.set(dst, []);
+        dstMap.get(dst).push(m);
+      }
+    }
+
+    // --- Animated counter ---
+    let animTarget = 0;
+    let animCurrent = 0;
+    let animFrame = null;
+
+    function animateCounter(target, depth) {
+      animTarget = target;
+      animCurrent = 0;
+      const statsEl = document.getElementById("stats");
+      const textEl = document.getElementById("stats-text");
+      statsEl.classList.add("visible");
+      if (animFrame) cancelAnimationFrame(animFrame);
+      const depthStr = depth ? " (depth " + depth + ")" : "";
+      const start = performance.now();
+      const duration = 600;
+      function tick(now) {
+        const t = Math.min((now - start) / duration, 1);
+        // Ease-out cubic
+        const eased = 1 - Math.pow(1 - t, 3);
+        animCurrent = Math.round(eased * animTarget);
+        textEl.textContent = "Positions evaluated: " + animCurrent.toLocaleString() + depthStr;
+        if (t < 1) {
+          animFrame = requestAnimationFrame(tick);
+        } else {
+          animFrame = null;
+        }
+      }
+      animFrame = requestAnimationFrame(tick);
+    }
+
+    function hideStats() {
+      document.getElementById("stats").classList.remove("visible");
+      if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
+    }
+
+    // --- AI ---
+    function triggerAiMove() {
+      aiThinking = true;
+      render();
+      setTimeout(() => {
+        const currentPlayer = turn;
+        const result = bestMove(game, currentPlayer);
+        aiThinking = false;
+        if (result) {
+          animateCounter(result.nodes, result.depth);
+          updateEvalBar(result.score);
+          let src = -1, dst = -1;
+          for (let sq = 0; sq < 64; sq++) {
+            if (belongsTo(game.pos[sq], currentPlayer) && result.game.pos[sq] === NN) {
+              if (src === -1 || game.pos[sq] === WK || game.pos[sq] === BK) src = sq;
+            }
+            if (belongsTo(result.game.pos[sq], currentPlayer) && !belongsTo(game.pos[sq], currentPlayer)) {
+              if (dst === -1 || result.game.pos[sq] === WK || result.game.pos[sq] === BK) dst = sq;
+            }
+          }
+          game = result.game;
+          lastMove = { src, dst };
+          turn = !turn;
+          selectedSq = null;
+          recordPosition();
+          computeMoveMap();
+          render();
+          if (checkGameEnd()) return;
+          if (checkDrawAfterMove()) return;
+          // AI draw offer to human
+          if (drawOfferCooldown > 0) {
+            drawOfferCooldown--;
+          } else if (wantsDraw(result.score)) {
+            showDrawOffer();
+            return;
+          }
+        }
+      }, 50);
+    }
+
+    function triggerAiVsAiMove() {
+      aiThinking = true;
+      render();
+      setTimeout(() => {
+        const currentPlayer = turn;
+        const result = bestMove(game, currentPlayer);
+        aiThinking = false;
+        if (result) {
+          animateCounter(result.nodes, result.depth);
+          updateEvalBar(result.score);
+          let src = -1, dst = -1;
+          for (let sq = 0; sq < 64; sq++) {
+            if (belongsTo(game.pos[sq], currentPlayer) && result.game.pos[sq] === NN) {
+              if (src === -1 || game.pos[sq] === WK || game.pos[sq] === BK) src = sq;
+            }
+            if (belongsTo(result.game.pos[sq], currentPlayer) && !belongsTo(game.pos[sq], currentPlayer)) {
+              if (dst === -1 || result.game.pos[sq] === WK || result.game.pos[sq] === BK) dst = sq;
+            }
+          }
+          game = result.game;
+          lastMove = { src, dst };
+          turn = !turn;
+          selectedSq = null;
+          recordPosition();
+          computeMoveMap();
+          render();
+          if (checkGameEnd()) return;
+          if (checkDrawAfterMove()) return;
+          // AI vs AI draw agreement: both sides want draw on consecutive moves
+          if (wantsDraw(result.score)) {
+            aiVsAiDrawStreak++;
+            if (aiVsAiDrawStreak >= 2) {
+              showOverlay("Draw by agreement!");
+              return;
+            }
+          } else {
+            aiVsAiDrawStreak = 0;
+          }
+          aiVsAiTimer = setTimeout(() => triggerAiVsAiMove(), 400);
+        }
+      }, 50);
+    }
+
+    function checkGameEnd() {
+      const winner = wins(game);
+      if (winner !== null) {
+        let msg;
+        if (mode === "ai-vs-ai") {
+          msg = (winner === White ? "White" : "Black") + " wins!";
+        } else {
+          msg = winner === humanPlayer ? "You win!" : "You lose!";
+        }
+        showOverlay(msg);
+        return true;
+      }
+      if (moveMap && !moveMap.size) {
+        showOverlay("Stalemate \u2014 Draw!");
+        return true;
+      }
+      return false;
+    }
+
+    // --- Rendering ---
+    function render() {
+      const board = document.getElementById("board");
+      board.innerHTML = "";
+
+      const kingInCheck = inCheck(game, turn);
+      let kingSquare = -1;
+      if (kingInCheck) {
+        const king = turn === White ? WK : BK;
+        for (let sq = 0; sq < 64; sq++) {
+          if (game.pos[sq] === king) { kingSquare = sq; break; }
+        }
+      }
+
+      const selectedDsts = selectedSq !== null && moveMap && moveMap.has(selectedSq)
+        ? moveMap.get(selectedSq)
+        : null;
+
+      for (let sq = 0; sq < 64; sq++) {
+        const r = sq >> 3, f = sq & 7;
+        const isLight = (r + f) % 2 === 0;
+        const fig = game.pos[sq];
+
+        const el = document.createElement("div");
+        el.className = "sq " + (isLight ? "light" : "dark");
+
+        if (sq === selectedSq) el.classList.add("selected");
+        if (lastMove && (sq === lastMove.src || sq === lastMove.dst)) el.classList.add("last-move");
+        if (sq === kingSquare) el.classList.add("check");
+
+        if (selectedDsts && selectedDsts.has(sq)) {
+          el.classList.add("legal");
+          if (fig !== NN) el.classList.add("has-piece");
+        }
+
+        if (fig !== NN) {
+          const span = document.createElement("span");
+          span.className = "piece " + (isWhite(fig) ? "white-piece" : "black-piece");
+          span.textContent = PIECE_CHAR[fig];
+          el.appendChild(span);
+        }
+
+        el.addEventListener("click", () => onSquareClick(sq));
+        board.appendChild(el);
+      }
+
+      // Turn indicator
+      const indicator = document.getElementById("turn-indicator");
+      const dot = document.getElementById("turn-dot");
+      const text = document.getElementById("turn-text");
+      dot.className = turn === White ? "white" : "black";
+
+      if (aiThinking) {
+        text.textContent = (mode === "ai-vs-ai"
+          ? (turn === White ? "White" : "Black") + " thinking\u2026"
+          : "AI thinking\u2026");
+        indicator.classList.add("thinking");
+      } else if (mode === null) {
+        text.textContent = "Choose game mode";
+        indicator.classList.remove("thinking");
+      } else if (mode === "ai-vs-ai") {
+        text.textContent = (turn === White ? "White" : "Black") + " to move";
+        indicator.classList.remove("thinking");
+      } else {
+        text.textContent = turn === humanPlayer ? "Your turn" : "AI turn";
+        indicator.classList.remove("thinking");
+      }
+    }
+
+    // --- Interaction ---
+    function onSquareClick(sq) {
+      // Ignore clicks during AI turn or before color is chosen
+      if (aiThinking || turn !== humanPlayer) return;
+      if (document.getElementById("promo-picker").classList.contains("visible")) return;
+      if (document.getElementById("draw-offer").classList.contains("visible")) return;
+
+      const selectedDsts = selectedSq !== null && moveMap && moveMap.has(selectedSq)
+        ? moveMap.get(selectedSq)
+        : null;
+
+      // Clicked a legal destination?
+      if (selectedDsts && selectedDsts.has(sq)) {
+        const candidates = selectedDsts.get(sq);
+        if (candidates.length === 1) {
+          applyMove(candidates[0], selectedSq, sq);
+        } else {
+          showPromoPicker(sq, candidates);
+        }
+        return;
+      }
+
+      // Clicked own piece? Select it.
+      if (belongsTo(game.pos[sq], turn) && moveMap && moveMap.has(sq)) {
+        selectedSq = selectedSq === sq ? null : sq;
+        render();
+        return;
+      }
+
+      // Clicked elsewhere — deselect
+      selectedSq = null;
+      render();
+    }
+
+    function applyMove(newGame, src, dst) {
+      game = newGame;
+      lastMove = { src, dst };
+      turn = !turn;
+      selectedSq = null;
+      hidePromoPicker();
+      recordPosition();
+      computeMoveMap();
+      updateEvalBar(evaluate(game));
+      render();
+
+      // Check game end
+      const winner = wins(game);
+      if (winner !== null) {
+        const msg = winner === humanPlayer ? "You win!" : "You lose!";
+        showOverlay(msg);
+        return;
+      }
+      if (moveMap && !moveMap.size) {
+        showOverlay("Stalemate \u2014 Draw!");
+        return;
+      }
+      if (checkDrawAfterMove()) return;
+
+      // Trigger AI move
+      if (turn === aiPlayer) {
+        triggerAiMove();
+      }
+    }
+
+    // --- Promotion picker ---
+    function showPromoPicker(dstSq, candidates) {
+      const picker = document.getElementById("promo-picker");
+      picker.innerHTML = "";
+
+      const promos = turn === White
+        ? [WQ, WR, WB, WN]
+        : [BQ, BR, BB, BN];
+
+      for (const promo of promos) {
+        const opt = document.createElement("div");
+        opt.className = "promo-option";
+        const span = document.createElement("span");
+        span.className = "piece " + (isWhite(promo) ? "white-piece" : "black-piece");
+        span.textContent = PIECE_CHAR[promo];
+        opt.appendChild(span);
+        opt.addEventListener("click", () => {
+          const match = candidates.find(c => c.pos[dstSq] === promo);
+          if (match) applyMove(match, selectedSq, dstSq);
+        });
+        picker.appendChild(opt);
+      }
+
+      const board = document.getElementById("board");
+      const sqSize = board.offsetWidth / 8;
+      const r = dstSq >> 3, f = dstSq & 7;
+      let top = r * sqSize;
+      let left = f * sqSize;
+
+      const pickerHeight = sqSize * 4;
+      if (top + pickerHeight > board.offsetHeight) {
+        top = (r + 1) * sqSize - pickerHeight;
+      }
+
+      picker.style.top = top + "px";
+      picker.style.left = left + "px";
+      picker.classList.add("visible");
+    }
+
+    function hidePromoPicker() {
+      document.getElementById("promo-picker").classList.remove("visible");
+    }
+
+    // --- Overlay ---
+    function showOverlay(message) {
+      document.getElementById("overlay-text").textContent = message;
+      document.getElementById("overlay").classList.add("visible");
+    }
+
+    function hideOverlay() {
+      document.getElementById("overlay").classList.remove("visible");
+    }
+
+    document.getElementById("new-game-btn").addEventListener("click", init);
+
+    // Start
+    init();
+  </script>
+</body>
+</html>
