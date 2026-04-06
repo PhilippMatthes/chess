@@ -168,9 +168,17 @@ function alphabeta(game, player, depth, alpha, beta, maximizing) {
   if (depth === 0) return evaluate(game);
 
   // Check time periodically (every 4096 nodes) to avoid overhead
-  if ((nodeCount & 4095) === 0 && Date.now() >= searchDeadline) {
-    searchAborted = true;
-    return 0;
+  if ((nodeCount & 4095) === 0) {
+    const now = Date.now();
+    if (now >= searchDeadline) {
+      searchAborted = true;
+      return 0;
+    }
+    // Fire progress callback ~every 100ms
+    if (progressCallback && now - lastProgressTime >= 100) {
+      lastProgressTime = now;
+      progressCallback({ nodes: nodeCount });
+    }
   }
 
   const ordered = orderMoves(game, allMoves, player);
@@ -205,12 +213,15 @@ function alphabeta(game, player, depth, alpha, beta, maximizing) {
  * @param {Game} game - current game state
  * @param {Player} player - the player to move
  * @param {number} timeLimit - time budget in ms (default 2000)
+ * @param {Function|null} onProgress - optional callback fired with { nodes, score?, depth? }
  * @returns {{ game: Game, score: number, nodes: number, depth: number }}
  */
-export function bestMove(game, player, timeLimit = 2000) {
+export function bestMove(game, player, timeLimit = 2000, onProgress = null) {
   nodeCount = 0;
   searchAborted = false;
   searchDeadline = Date.now() + timeLimit;
+  progressCallback = onProgress;
+  lastProgressTime = Date.now();
 
   const allMoves = moves(game, player);
   if (allMoves.length === 0) return null;
@@ -273,8 +284,15 @@ export function bestMove(game, player, timeLimit = 2000) {
       } else {
         bestResult = { game: best, score: bestScore, depth };
       }
+
+      // Fire progress with full depth info
+      if (onProgress) {
+        onProgress({ nodes: nodeCount, score: bestResult.score, depth });
+      }
     }
   }
+
+  progressCallback = null;
 
   if (!bestResult) {
     // Fallback: return the first legal move
@@ -313,9 +331,17 @@ export function checkDraw(game, positionCounts, currentKey) {
 }
 
 /**
- * Returns true if the AI should offer a draw based on the evaluation.
- * Offers when the score is within ±50 centipawns (half a pawn).
+ * Returns true if the AI should offer a draw based on the evaluation and game phase.
+ * Only offers in the late game (few pieces remaining) when the score is near equal.
  */
-export function wantsDraw(score) {
-  return Math.abs(score) <= 50;
+export function wantsDraw(game, score) {
+  if (Math.abs(score) > 50) return false;
+  // Count non-king, non-pawn pieces (major + minor) to gauge game phase
+  let minorMajor = 0;
+  for (let sq = 0; sq < 64; sq++) {
+    const p = game.pos[sq];
+    if (p !== NN && p !== WP && p !== BP && p !== WK && p !== BK) minorMajor++;
+  }
+  // Late game: 4 or fewer minor/major pieces remain (e.g. each side has ≤2)
+  return minorMajor <= 4;
 }

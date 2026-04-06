@@ -465,7 +465,10 @@
       isWhite, isBlack, belongsTo,
     } from "./js/piece.js";
     import { inCheck } from "./js/attack.js";
-    import { bestMove, evaluate, checkDraw, wantsDraw } from "./js/engine.js";
+    import { evaluate, checkDraw, wantsDraw } from "./js/engine.js";
+
+    const engineWorker = new Worker("./js/worker.js", { type: "module" });
+    let searchId = 0; // incremented per search; stale results are ignored
 
     const PIECE_CHAR = [
       "",
@@ -559,6 +562,7 @@
 
     function init() {
       if (aiVsAiTimer !== null) { clearTimeout(aiVsAiTimer); aiVsAiTimer = null; }
+      searchId++; // invalidate any pending worker results
       game = newGame();
       turn = White;
       selectedSq = null;
@@ -634,111 +638,95 @@
       }
     }
 
-    // --- Animated counter ---
-    let animTarget = 0;
-    let animCurrent = 0;
-    let animFrame = null;
-
-    function animateCounter(target, depth) {
-      animTarget = target;
-      animCurrent = 0;
+    // --- Live counter ---
+    function updateLiveCounter(nodes, depth) {
       const statsEl = document.getElementById("stats");
       const textEl = document.getElementById("stats-text");
       statsEl.classList.add("visible");
-      if (animFrame) cancelAnimationFrame(animFrame);
       const depthStr = depth ? " (depth " + depth + ")" : "";
-      const start = performance.now();
-      const duration = 600;
-      function tick(now) {
-        const t = Math.min((now - start) / duration, 1);
-        // Ease-out cubic
-        const eased = 1 - Math.pow(1 - t, 3);
-        animCurrent = Math.round(eased * animTarget);
-        textEl.textContent = "Positions evaluated: " + animCurrent.toLocaleString() + depthStr;
-        if (t < 1) {
-          animFrame = requestAnimationFrame(tick);
-        } else {
-          animFrame = null;
-        }
-      }
-      animFrame = requestAnimationFrame(tick);
+      textEl.textContent = "Positions evaluated: " + nodes.toLocaleString() + depthStr;
     }
 
     function hideStats() {
       document.getElementById("stats").classList.remove("visible");
-      if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
     }
 
-    // --- AI ---
+    // --- AI (Web Worker) ---
+    let pendingSearchPlayer = null; // which player the current search is for
+
     function triggerAiMove() {
       aiThinking = true;
+      pendingSearchPlayer = turn;
+      searchId++;
+      const myId = searchId;
+      updateLiveCounter(0, null);
       render();
-      setTimeout(() => {
-        const currentPlayer = turn;
-        const result = bestMove(game, currentPlayer);
-        aiThinking = false;
-        if (result) {
-          animateCounter(result.nodes, result.depth);
-          updateEvalBar(result.score);
-          let src = -1, dst = -1;
-          for (let sq = 0; sq < 64; sq++) {
-            if (belongsTo(game.pos[sq], currentPlayer) && result.game.pos[sq] === NN) {
-              if (src === -1 || game.pos[sq] === WK || game.pos[sq] === BK) src = sq;
-            }
-            if (belongsTo(result.game.pos[sq], currentPlayer) && !belongsTo(game.pos[sq], currentPlayer)) {
-              if (dst === -1 || result.game.pos[sq] === WK || result.game.pos[sq] === BK) dst = sq;
-            }
-          }
-          game = result.game;
-          lastMove = { src, dst };
-          turn = !turn;
-          selectedSq = null;
-          recordPosition();
-          computeMoveMap();
-          render();
-          if (checkGameEnd()) return;
-          if (checkDrawAfterMove()) return;
-          // AI draw offer to human
-          if (drawOfferCooldown > 0) {
-            drawOfferCooldown--;
-          } else if (wantsDraw(result.score)) {
-            showDrawOffer();
-            return;
-          }
-        }
-      }, 50);
+      engineWorker.postMessage({
+        type: "search",
+        id: myId,
+        game: { ...game, pos: Array.from(game.pos) },
+        player: turn,
+        timeLimit: 2000,
+      });
     }
 
     function triggerAiVsAiMove() {
-      aiThinking = true;
-      render();
-      setTimeout(() => {
-        const currentPlayer = turn;
-        const result = bestMove(game, currentPlayer);
+      triggerAiMove(); // same mechanism, mode determines post-move behavior
+    }
+
+    // Handle messages from the engine worker
+    engineWorker.onmessage = (e) => {
+      const msg = e.data;
+
+      // Ignore stale results from a previous search
+      if (msg.id !== undefined && msg.id !== searchId) return;
+
+      if (msg.type === "progress") {
+        updateLiveCounter(msg.nodes, msg.depth || null);
+        if (msg.score !== undefined) {
+          updateEvalBar(msg.score);
+        }
+        return;
+      }
+
+      if (msg.type === "done") {
+        const result = msg.result;
+        if (!result) return;
+
+        // Reconstruct Uint8Array for the result game
+        if (result.game && !(result.game.pos instanceof Uint8Array)) {
+          result.game.pos = new Uint8Array(result.game.pos);
+        }
+
+        const currentPlayer = pendingSearchPlayer;
         aiThinking = false;
-        if (result) {
-          animateCounter(result.nodes, result.depth);
-          updateEvalBar(result.score);
-          let src = -1, dst = -1;
-          for (let sq = 0; sq < 64; sq++) {
-            if (belongsTo(game.pos[sq], currentPlayer) && result.game.pos[sq] === NN) {
-              if (src === -1 || game.pos[sq] === WK || game.pos[sq] === BK) src = sq;
-            }
-            if (belongsTo(result.game.pos[sq], currentPlayer) && !belongsTo(game.pos[sq], currentPlayer)) {
-              if (dst === -1 || result.game.pos[sq] === WK || result.game.pos[sq] === BK) dst = sq;
-            }
+        pendingSearchPlayer = null;
+
+        updateLiveCounter(result.nodes, result.depth);
+        updateEvalBar(result.score);
+
+        let src = -1, dst = -1;
+        for (let sq = 0; sq < 64; sq++) {
+          if (belongsTo(game.pos[sq], currentPlayer) && result.game.pos[sq] === NN) {
+            if (src === -1 || game.pos[sq] === WK || game.pos[sq] === BK) src = sq;
           }
-          game = result.game;
-          lastMove = { src, dst };
-          turn = !turn;
-          selectedSq = null;
-          recordPosition();
-          computeMoveMap();
-          render();
-          if (checkGameEnd()) return;
-          if (checkDrawAfterMove()) return;
-          // AI vs AI draw agreement: both sides want draw on consecutive moves
-          if (wantsDraw(result.score)) {
+          if (belongsTo(result.game.pos[sq], currentPlayer) && !belongsTo(game.pos[sq], currentPlayer)) {
+            if (dst === -1 || result.game.pos[sq] === WK || result.game.pos[sq] === BK) dst = sq;
+          }
+        }
+        game = result.game;
+        lastMove = { src, dst };
+        turn = !turn;
+        selectedSq = null;
+        recordPosition();
+        computeMoveMap();
+        render();
+        if (checkGameEnd()) return;
+        if (checkDrawAfterMove()) return;
+
+        if (mode === "ai-vs-ai") {
+          // AI vs AI draw agreement
+          if (wantsDraw(game, result.score)) {
             aiVsAiDrawStreak++;
             if (aiVsAiDrawStreak >= 2) {
               showOverlay("Draw by agreement!");
@@ -748,9 +736,22 @@
             aiVsAiDrawStreak = 0;
           }
           aiVsAiTimer = setTimeout(() => triggerAiVsAiMove(), 400);
+        } else {
+          // Human vs AI: draw offer
+          if (drawOfferCooldown > 0) {
+            drawOfferCooldown--;
+          } else if (wantsDraw(game, result.score)) {
+            showDrawOffer();
+          }
         }
-      }, 50);
-    }
+        return;
+      }
+
+      if (msg.type === "eval") {
+        updateEvalBar(msg.score);
+        return;
+      }
+    };
 
     function checkGameEnd() {
       const winner = wins(game);
